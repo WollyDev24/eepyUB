@@ -1,0 +1,3 @@
+kurigram[fast]
+python-dotenv
+pillow

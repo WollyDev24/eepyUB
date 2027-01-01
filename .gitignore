@@ -1,0 +1,20 @@
+.env
+*.session*
+.venv/
+__pycache__/
+*.pyc
+credentials.json
+.afk_state.json
+.kang_state.json
+.listenbrainz_state.json
+*.disabled
+*.broken
+
+# Optional plugins live in https://github.com/WollyDev24/eepyUB-plugins
+plugins/afk.py
+plugins/ai.py
+plugins/animations.py
+plugins/fun.py
+plugins/listenbrainz.py
+plugins/moon.py
+plugins/plugin.py
