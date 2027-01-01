@@ -18,7 +18,7 @@ _app_client: Client | None = None
 _COMMANDS: dict[str, CommandInfo] = {}
 _MODULE_COMMANDS: dict[str, set[str]] = {}
 _MODULE_EXTRA: dict[str, list[tuple[object, Callable]]] = {}
-_MODULE_HANDLERS: dict[str, list[MessageHandler]] = {}
+_MODULE_HANDLERS: dict[str, list[tuple[MessageHandler, int]]] = {}
 
 
 def command(name: str, pattern: str, usage: str, description: str):
@@ -59,21 +59,23 @@ def register_module(module_name: str) -> list[str]:
         return []
 
     usages: list[str] = []
-    live: list[MessageHandler] = _MODULE_HANDLERS.setdefault(module_name, [])
+    live: list[tuple[MessageHandler, int]] = _MODULE_HANDLERS.setdefault(module_name, [])
 
+    # Commands live in group 0; passive @on_event listeners live in group 1 so
+    # they never swallow outgoing commands in Kurigram's per-group dispatch.
     for cmd_name in sorted(_MODULE_COMMANDS.get(module_name, ())):
         cmd = _COMMANDS.get(cmd_name)
         if not cmd:
             continue
         h = MessageHandler(cmd.handler, filters.me & filters.regex(cmd.pattern))
-        _app_client.add_handler(h)
-        live.append(h)
+        _app_client.add_handler(h, group=0)
+        live.append((h, 0))
         usages.append(cmd.usage)
 
     for flt, handler in _MODULE_EXTRA.get(module_name, ()):
         h = MessageHandler(handler, flt)
-        _app_client.add_handler(h)
-        live.append(h)
+        _app_client.add_handler(h, group=1)
+        live.append((h, 1))
 
     return usages
 
@@ -82,9 +84,9 @@ def unregister_module(module_name: str) -> bool:
     """Detach and forget all commands and event handlers belonging to module_name."""
     removed = False
     if _app_client is not None:
-        for h in _MODULE_HANDLERS.pop(module_name, []):
+        for h, grp in _MODULE_HANDLERS.pop(module_name, []):
             try:
-                _app_client.remove_handler(h)
+                _app_client.remove_handler(h, group=grp)
                 removed = True
             except ValueError:
                 pass
