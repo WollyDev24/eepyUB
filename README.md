@@ -16,6 +16,7 @@ A modular personal Telegram userbot built with [Kurigram](https://github.com/kur
 | `.logs [lines]` | Show recent `tg-userbot.service` journal logs |
 | `.ping` | Check round-trip edit latency |
 | `.plugins` | Interactive inline plugin manager (enable, disable, delete, restart) |
+| `.load <name>` / `.reload <name>` / `.unload <name>` | Hot-swap plugins live without restarting (`.load` also fetches from `eepyUB-plugins`) |
 | `.save` / `.quote` | Forward or copy replied message to Saved Messages |
 | `.sh <cmd>` | Run a shell command on the host |
 | `.tr [lang] <text>` | Translate text or a replied message |

@@ -11,15 +11,16 @@ _helper_client: Client | None = None
 _helper_username: str | None = None
 _owner_id: int | None = None
 
-_INLINE_HANDLERS: list[tuple[str, Callable]] = []
-_CALLBACK_HANDLERS: list[tuple[str, Callable]] = []
+_MODULE_INLINE_SPECS: dict[str, list[tuple[str, Callable]]] = {}
+_MODULE_CALLBACK_SPECS: dict[str, list[tuple[str, Callable]]] = {}
+_MODULE_LIVE_HANDLERS: dict[str, list[InlineQueryHandler | CallbackQueryHandler]] = {}
 
 
 def inline_query(pattern: str):
     """Decorator to register an inline query handler on the helper bot."""
 
     def decorator(func: Callable) -> Callable:
-        _INLINE_HANDLERS.append((pattern, func))
+        _MODULE_INLINE_SPECS.setdefault(func.__module__, []).append((pattern, func))
         return func
 
     return decorator
@@ -30,7 +31,7 @@ def callback_query(pattern: str | bytes):
     pat_str = pattern.decode() if isinstance(pattern, bytes) else pattern
 
     def decorator(func: Callable) -> Callable:
-        _CALLBACK_HANDLERS.append((pat_str, func))
+        _MODULE_CALLBACK_SPECS.setdefault(func.__module__, []).append((pat_str, func))
         return func
 
     return decorator
@@ -44,14 +45,15 @@ def get_owner_id() -> int | None:
     return _owner_id
 
 
-def setup_helper(helper_client: Client, helper_username: str, owner_id: int) -> None:
-    """Attach registered inline and callback handlers to the helper bot client."""
-    global _helper_client, _helper_username, _owner_id
-    _helper_client = helper_client
-    _helper_username = helper_username
-    _owner_id = owner_id
+def register_inline_module(module_name: str) -> int:
+    """Attach inline and callback handlers for module_name to the helper bot."""
+    if _helper_client is None:
+        return 0
 
-    for pattern, handler in _INLINE_HANDLERS:
+    live = _MODULE_LIVE_HANDLERS.setdefault(module_name, [])
+    count = 0
+
+    for pattern, handler in _MODULE_INLINE_SPECS.get(module_name, ()):
 
         async def _wrapped_inline(client: Client, query, _h=handler, _p=pattern) -> None:
             sender_id = query.from_user.id if query.from_user else None
@@ -61,11 +63,12 @@ def setup_helper(helper_client: Client, helper_username: str, owner_id: int) -> 
             logger.info("Inline query %r from owner %s -> %s", query.query, sender_id, _p)
             await _h(client, query)
 
-        helper_client.add_handler(
-            InlineQueryHandler(_wrapped_inline, filters.regex(pattern))
-        )
+        h = InlineQueryHandler(_wrapped_inline, filters.regex(pattern))
+        _helper_client.add_handler(h)
+        live.append(h)
+        count += 1
 
-    for pattern, handler in _CALLBACK_HANDLERS:
+    for pattern, handler in _MODULE_CALLBACK_SPECS.get(module_name, ()):
 
         async def _wrapped_callback(client: Client, cb, _h=handler) -> None:
             sender_id = cb.from_user.id if cb.from_user else None
@@ -74,14 +77,48 @@ def setup_helper(helper_client: Client, helper_username: str, owner_id: int) -> 
                 return
             await _h(client, cb)
 
-        helper_client.add_handler(
-            CallbackQueryHandler(_wrapped_callback, filters.regex(pattern))
-        )
+        h = CallbackQueryHandler(_wrapped_callback, filters.regex(pattern))
+        _helper_client.add_handler(h)
+        live.append(h)
+        count += 1
+
+    return count
+
+
+def unregister_inline_module(module_name: str) -> None:
+    """Detach and forget all inline/callback handlers belonging to module_name."""
+    if _helper_client is not None:
+        for h in _MODULE_LIVE_HANDLERS.pop(module_name, []):
+            try:
+                _helper_client.remove_handler(h)
+            except ValueError:
+                pass
+    else:
+        _MODULE_LIVE_HANDLERS.pop(module_name, None)
+
+    _MODULE_INLINE_SPECS.pop(module_name, None)
+    _MODULE_CALLBACK_SPECS.pop(module_name, None)
+
+
+def setup_helper(helper_client: Client, helper_username: str, owner_id: int) -> None:
+    """Attach registered inline and callback handlers to the helper bot client."""
+    global _helper_client, _helper_username, _owner_id
+    _helper_client = helper_client
+    _helper_username = helper_username
+    _owner_id = owner_id
+
+    modules = sorted(set(_MODULE_INLINE_SPECS.keys()) | set(_MODULE_CALLBACK_SPECS.keys()))
+    inline_count = 0
+    callback_count = 0
+    for mod in modules:
+        inline_count += len(_MODULE_INLINE_SPECS.get(mod, ()))
+        callback_count += len(_MODULE_CALLBACK_SPECS.get(mod, ()))
+        register_inline_module(mod)
 
     logger.info(
         "Attached %d inline handler(s) and %d callback handler(s) to @%s.",
-        len(_INLINE_HANDLERS),
-        len(_CALLBACK_HANDLERS),
+        inline_count,
+        callback_count,
         helper_username,
     )
 

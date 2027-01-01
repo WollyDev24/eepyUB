@@ -29,7 +29,7 @@ eepyUB/
 │   ├── kang.py           # .kang — sticker/image stealer & pack manager
 │   ├── logs.py           # .logs — journalctl tail
 │   ├── ping.py           # .ping — measures round-trip edit latency
-│   ├── plugins_mgr.py    # .plugins — interactive inline plugin manager
+│   ├── plugins_mgr.py    # .plugins / .load / .reload / .unload — plugin manager & hot-swap
 │   ├── save.py           # .save / .quote
 │   ├── sh.py             # .sh — shell runner
 │   ├── translate.py      # .tr — translator

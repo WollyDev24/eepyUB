@@ -1,9 +1,14 @@
 import asyncio
 import html
+import importlib
 import logging
 import math
 import os
+import py_compile
 import re
+import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from pyrogram import Client, enums
@@ -18,8 +23,15 @@ from pyrogram.types import (
     Message,
 )
 
-from .inline import callback_query, inline_query, is_helper_enabled, send_inline
-from .registry import command, get_commands
+from .inline import (
+    callback_query,
+    inline_query,
+    is_helper_enabled,
+    register_inline_module,
+    send_inline,
+    unregister_inline_module,
+)
+from .registry import command, get_commands, register_module, unregister_module
 
 logger = logging.getLogger("userbot.plugins_mgr")
 
@@ -27,9 +39,11 @@ PLUGINS_DIR = Path(__file__).resolve().parent
 SERVICE_NAME = "tg-userbot.service"
 PAGE_SIZE = 6
 _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+PLUGINS_REPO_RAW = "https://raw.githubusercontent.com/WollyDev24/eepyUB-plugins/main/"
 
 INFRA_FILES = {"__init__.py", "registry.py", "inline.py"}
 PROTECTED_FILES = INFRA_FILES | {"help.py", "plugin.py", "plugins_mgr.py"}
+NO_UNLOAD = {"__init__", "registry", "inline", "plugins_mgr", "help"}
 _STEM_RE = re.compile(r"^[A-Za-z0-9_]+$")
 
 _STATUS_ICON = {
@@ -377,3 +391,184 @@ async def plugins_handler(client: Client, message: Message) -> None:
     await message.edit_text(
         text, parse_mode=enums.ParseMode.HTML, link_preview_options=_NO_PREVIEW
     )
+
+
+def _fetch_remote_plugin_sync(stem: str) -> bytes | None:
+    url = f"{PLUGINS_REPO_RAW}{stem}.py"
+    req = urllib.request.Request(url, headers={"User-Agent": "eepyUB/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            if resp.status == 200:
+                return resp.read(512_000)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise
+    return None
+
+
+async def _hot_load_plugin(stem: str, allow_remote: bool = True) -> tuple[str, list[str]]:
+    """Compile-check and hot-load or hot-reload plugins/<stem>.py."""
+    if not _STEM_RE.match(stem) or f"{stem}.py" in INFRA_FILES:
+        raise ValueError(f"Invalid or protected plugin name: {stem}")
+
+    py_path = PLUGINS_DIR / f"{stem}.py"
+    disabled_path = PLUGINS_DIR / f"{stem}.py.disabled"
+    source_note = ""
+
+    if not py_path.is_file():
+        if disabled_path.is_file():
+            disabled_path.rename(py_path)
+            source_note = " (re-enabled)"
+        elif allow_remote:
+            data = await asyncio.to_thread(_fetch_remote_plugin_sync, stem)
+            if data is None:
+                raise FileNotFoundError(
+                    f"Plugin '{stem}.py' not found locally or in WollyDev24/eepyUB-plugins."
+                )
+            py_path.write_bytes(data)
+            source_note = " (downloaded from eepyUB-plugins)"
+        else:
+            raise FileNotFoundError(f"Plugin '{stem}.py' not found locally.")
+
+    # Compile-check before unloading any currently active version.
+    py_compile.compile(str(py_path), doraise=True)
+
+    mod_name = f"plugins.{stem}"
+    was_loaded = mod_name in sys.modules
+    if was_loaded:
+        unregister_module(mod_name)
+        unregister_inline_module(mod_name)
+        sys.modules.pop(mod_name, None)
+
+    importlib.invalidate_caches()
+    importlib.import_module(mod_name)
+    cmds = register_module(mod_name)
+    inline_count = register_inline_module(mod_name)
+
+    verb = "Reloaded" if was_loaded else "Loaded"
+    if inline_count:
+        source_note += f" (+{inline_count} inline)"
+    return f"{verb}{source_note}", cmds
+
+
+@command(
+    name="load",
+    pattern=r"^\.\s*load(?:\s+(\S+))?$",
+    usage=".load <name>",
+    description="Hot-load or reload a plugin (fetches from eepyUB-plugins if missing).",
+)
+async def load_plugin_handler(client: Client, message: Message) -> None:
+    raw = (message.matches[0].group(1) or "").strip() if message.matches else ""
+    stem = raw.removesuffix(".py").strip()
+    if not stem:
+        await message.edit_text(
+            "💫 <code>Plugin Loader</code>\n\n"
+            "<b>Usage:</b> <code>.load &lt;name&gt;</code>",
+            parse_mode=enums.ParseMode.HTML,
+            link_preview_options=_NO_PREVIEW,
+        )
+        return
+
+    try:
+        action, cmds = await _hot_load_plugin(stem, allow_remote=True)
+    except Exception as exc:
+        await message.edit_text(
+            f"❌ <code>Load Failed</code>: <b>{html.escape(stem)}</b>\n\n"
+            f"<blockquote>{html.escape(str(exc))}</blockquote>",
+            parse_mode=enums.ParseMode.HTML,
+            link_preview_options=_NO_PREVIEW,
+        )
+        return
+
+    cmd_list = ", ".join(f"<code>{html.escape(c)}</code>" for c in cmds) if cmds else "<i>none</i>"
+    await message.edit_text(
+        f"✅ <b>{html.escape(action)}:</b> <code>{html.escape(stem)}.py</code>\n\n"
+        f"<blockquote><b>Commands:</b> {cmd_list}</blockquote>",
+        parse_mode=enums.ParseMode.HTML,
+        link_preview_options=_NO_PREVIEW,
+    )
+
+
+@command(
+    name="reload",
+    pattern=r"^\.\s*reload(?:\s+(\S+))?$",
+    usage=".reload <name>",
+    description="Hot-reload a plugin from disk without restarting.",
+)
+async def reload_plugin_handler(client: Client, message: Message) -> None:
+    raw = (message.matches[0].group(1) or "").strip() if message.matches else ""
+    stem = raw.removesuffix(".py").strip()
+    if not stem:
+        await message.edit_text(
+            "💫 <code>Plugin Reloader</code>\n\n"
+            "<b>Usage:</b> <code>.reload &lt;name&gt;</code>",
+            parse_mode=enums.ParseMode.HTML,
+            link_preview_options=_NO_PREVIEW,
+        )
+        return
+
+    try:
+        action, cmds = await _hot_load_plugin(stem, allow_remote=False)
+    except Exception as exc:
+        await message.edit_text(
+            f"❌ <code>Reload Failed</code>: <b>{html.escape(stem)}</b>\n\n"
+            f"<blockquote>{html.escape(str(exc))}</blockquote>",
+            parse_mode=enums.ParseMode.HTML,
+            link_preview_options=_NO_PREVIEW,
+        )
+        return
+
+    cmd_list = ", ".join(f"<code>{html.escape(c)}</code>" for c in cmds) if cmds else "<i>none</i>"
+    await message.edit_text(
+        f"🔄 <b>{html.escape(action)}:</b> <code>{html.escape(stem)}.py</code>\n\n"
+        f"<blockquote><b>Commands:</b> {cmd_list}</blockquote>",
+        parse_mode=enums.ParseMode.HTML,
+        link_preview_options=_NO_PREVIEW,
+    )
+
+
+@command(
+    name="unload",
+    pattern=r"^\.\s*unload(?:\s+(\S+))?$",
+    usage=".unload <name>",
+    description="Hot-unload a plugin without restarting.",
+)
+async def unload_plugin_handler(client: Client, message: Message) -> None:
+    raw = (message.matches[0].group(1) or "").strip() if message.matches else ""
+    stem = raw.removesuffix(".py").strip()
+    if not stem:
+        await message.edit_text(
+            "💫 <code>Plugin Unloader</code>\n\n"
+            "<b>Usage:</b> <code>.unload &lt;name&gt;</code>",
+            parse_mode=enums.ParseMode.HTML,
+            link_preview_options=_NO_PREVIEW,
+        )
+        return
+
+    if not _STEM_RE.match(stem) or stem in NO_UNLOAD:
+        await message.edit_text(
+            f"⚠️ <code>{html.escape(stem)}</code> is a core module and cannot be unloaded.",
+            parse_mode=enums.ParseMode.HTML,
+            link_preview_options=_NO_PREVIEW,
+        )
+        return
+
+    mod_name = f"plugins.{stem}"
+    removed = unregister_module(mod_name)
+    unregister_inline_module(mod_name)
+    sys.modules.pop(mod_name, None)
+
+    if removed:
+        await message.edit_text(
+            f"⏸️ <b>Unloaded:</b> <code>{html.escape(stem)}.py</code>\n\n"
+            f"<i>Run <code>.load {html.escape(stem)}</code> to bring it back.</i>",
+            parse_mode=enums.ParseMode.HTML,
+            link_preview_options=_NO_PREVIEW,
+        )
+    else:
+        await message.edit_text(
+            f"ℹ️ <code>{html.escape(stem)}</code> is not currently loaded.",
+            parse_mode=enums.ParseMode.HTML,
+            link_preview_options=_NO_PREVIEW,
+        )
