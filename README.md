@@ -112,3 +112,7 @@ systemctl --user enable --now tg-userbot.service
 ```
 
 Use `./manage.sh` (`status`, `start`, `stop`, `restart`, `logs`, `follow`, `deploy`, `pull`, `plugins`) to control the service locally or over SSH.
+
+## License
+
+Licensed under the [MIT License](LICENSE).
