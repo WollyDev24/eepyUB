@@ -18,3 +18,4 @@ plugins/fun.py
 plugins/listenbrainz.py
 plugins/moon.py
 plugins/plugin.py
+plugins/quote_image.py
