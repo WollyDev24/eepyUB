@@ -29,6 +29,7 @@ rsync -avz \
   --exclude '.afk_state.json' \
   --exclude '.kang_state.json' \
   --exclude '.listenbrainz_state.json' \
+  --exclude 'quotes_data/' \
   "${LOCAL_DIR}/" "${REMOTE_HOST}:${REMOTE_DIR}/"
 
 echo "Updating remote permissions, dependencies (if changed), and restarting service ..."
