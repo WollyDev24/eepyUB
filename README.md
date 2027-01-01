@@ -2,6 +2,8 @@
 
 A modular personal Telegram userbot built with [Kurigram](https://github.com/kurigram-org/kurigram) (modern Pyrogram 2.x fork), featuring live plugin hot-swapping and optional inline helper bot menus.
 
+**[Website](https://wolly.is-a.dev/eepyub/)** · **[Wiki](https://wolly.is-a.dev/eepyub/wiki.html)** · **[Optional Plugins](https://github.com/WollyDev24/eepyUB-plugins)**
+
 > Optional plugins (`.afk`, `.ai`, `.moon`/`.port`, `.plugin`, `.np`, fun actions, animations) live in **[WollyDev24/eepyUB-plugins](https://github.com/WollyDev24/eepyUB-plugins)** and can be installed live with `.load <name>`.
 
 ## Core Commands
